@@ -345,6 +345,86 @@ static void test_wintogo_refusal(void)
 }
 
 /* ----------------------------------------------------------------------- */
+/* Compressed images: real containers, written into a scratch target file.   */
+/* ----------------------------------------------------------------------- */
+static bool run_filter(char *const *argv, const char *out_path)
+{
+	/* Binary output cannot go through rfx_run()'s UTF-8 capture, so the
+	 * compressor writes straight into a file. */
+	g_autoptr(GSubprocessLauncher) l = g_subprocess_launcher_new(G_SUBPROCESS_FLAGS_NONE);
+	g_subprocess_launcher_set_stdout_file_path(l, out_path);
+	g_autoptr(GError) err = NULL;
+	g_autoptr(GSubprocess) p = g_subprocess_launcher_spawnv(
+		l, (const gchar *const *)argv, &err);
+	if (p == NULL) return false;
+	return g_subprocess_wait_check(p, NULL, NULL);
+}
+
+static void test_compressed_write(const char *tool, const char *flag,
+                                  const char *suffix, int compression)
+{
+	if (!rfx_decompress_tool_available(compression)) {
+		fprintf(stderr, "SKIP %s: '%s' is not installed\n", suffix, tool);
+		return;
+	}
+	char src_path[] = "/tmp/rufox-cz-src-XXXXXX";
+	char dst_path[] = "/tmp/rufox-cz-dst-XXXXXX";
+	char cz_path[]  = "/tmp/rufox-cz-img-XXXXXX";
+	int src = mkstemp(src_path), dst = mkstemp(dst_path), cz = mkstemp(cz_path);
+	if (src < 0 || dst < 0 || cz < 0) {
+		CHECK(false, "create compressed-image scratch files");
+		return;
+	}
+	const size_t size = 300 * 1024;
+	g_autofree uint8_t *data = g_malloc(size);
+	for (size_t i = 0; i < size; i++) data[i] = (uint8_t)(i * 17 + 3);
+	CHECK(rfx_write_exact(src, data, size, 0), "write compressed source");
+	close(src);
+	close(cz);
+
+	/* gzip/bzip2/xz/zstd all read stdin with -c and write stdout. */
+	char *argv[] = { (char*)tool, (char*)"-c", src_path, NULL };
+	CHECK(run_filter(argv, cz_path), "%s -c produced a container", tool);
+	(void)flag;
+	g_autofree char *named = g_strdup_printf("%s%s", cz_path, suffix);
+	CHECK(rename(cz_path, named) == 0, "name the container");
+
+	RfxImgReport rep;
+	memset(&rep, 0, sizeof(rep));
+	CHECK(rfx_iso_scan(named, &rep, NULL), "scan %s", named);
+	CHECK_EQ(rep.compression_type, compression, "%s sniffed", suffix);
+	CHECK(rep.disable_iso, "%s must be DD-written", suffix);
+
+	CHECK(ftruncate(dst, 1024 * 1024) == 0, "size compressed destination");
+	CHECK(rfx_disk_write_compressed(named, compression, rep.projected_size,
+	                                dst, 1024 * 1024, 512, NULL, NULL, NULL),
+	      "write %s image", suffix);
+
+	/* The written bytes must be the original payload. */
+	g_autofree uint8_t *check = g_malloc(size);
+	CHECK(rfx_read_exact(dst, check, size, 0), "read back %s write", suffix);
+	CHECK(memcmp(check, data, size) == 0, "%s write is byte-identical", suffix);
+
+	CHECK(rfx_disk_verify_compressed(named, compression, rep.projected_size,
+	                                 dst, 512, NULL, NULL, NULL),
+	      "verify %s write", suffix);
+
+	/* A deliberately wrong byte must be caught. */
+	uint8_t bad = data[1234] ^ 0xFF;
+	CHECK(rfx_write_exact(dst, &bad, 1, 1234), "corrupt %s destination", suffix);
+	rfx_clear_error();
+	CHECK(!rfx_disk_verify_compressed(named, compression, rep.projected_size,
+	                                  dst, 512, NULL, NULL, NULL),
+	      "corrupt %s destination must fail verification", suffix);
+	CHECK_EQ(rfx_last_error(), ERR_VERIFY_MISMATCH, "%s verify error code", suffix);
+
+	close(dst);
+	unlink(named);
+	unlink(src_path);
+	unlink(dst_path);
+}
+
+/* ----------------------------------------------------------------------- */
 int main(void)
 {
 	rfx_log_set_level(RFX_LOG_ERROR);	/* keep the test output readable */
@@ -361,6 +441,10 @@ int main(void)
 	test_dd_short_read();
 	test_dd_roundtrip_verify();
 	test_wintogo_refusal();
+	test_compressed_write("gzip", NULL, ".gz", RFX_BLED_GZIP);
+	test_compressed_write("bzip2", NULL, ".bz2", RFX_BLED_BZIP2);
+	test_compressed_write("xz", NULL, ".xz", RFX_BLED_XZ);
+	test_compressed_write("zstd", NULL, ".zst", RFX_BLED_ZSTD);
 
 	printf("%d checks, %d failure(s)\n", checks, failures);
 	return failures == 0 ? 0 : 1;

@@ -538,9 +538,14 @@ RfxResult rfx_job_run(RfxJobHandle *h, RfxCancel *cancel)
 
 		progress_set_op(&pc, RFX_OP_FILE_COPY, 0.10,
 		                o->verify_after_write ? 0.70 : 0.85);
+		bool compressed = j->Image.compression_type != RFX_BLED_NONE;
 		if (o->dry_run) {
-			uprintf("[dry-run] would DD %" G_GUINT64_FORMAT " bytes to %s",
-			        j->Image.image_size, j->DevicePath);
+			if (j->Image.projected_size > 0)
+				uprintf("[dry-run] would DD %" G_GUINT64_FORMAT " bytes to %s",
+				        j->Image.projected_size, j->DevicePath);
+			else
+				uprintf("[dry-run] would DD the decompressed image (size unknown) to %s",
+				        j->DevicePath);
 		} else {
 			/* Rufus analyzes the existing MBR before overwriting it. */
 			rfx_disk_analyze_mbr(dev_fd, "Drive");
@@ -552,31 +557,56 @@ RfxResult rfx_job_run(RfxJobHandle *h, RfxCancel *cancel)
 			 * a corrupt target while still reporting success. */
 			if (!rfx_disk_clear_mbr_gpt(dev_fd, j->Drive.DiskSize,
 			                            j->Drive.SectorSize)) {
-				close(src_fd);
+				if (src_fd >= 0) close(src_fd);
 				FAIL(ERR_WRITE_FAULT, "Could not clear the old partition records: %s",
 				     rfx_last_error_message());
 			}
 
-			if (!rfx_disk_write_image(src_fd, j->Image.image_size, dev_fd,
-			                          j->Drive.DiskSize, j->Drive.SectorSize,
-			                          j->Image.compression_type,
-			                          progress_trampoline, &pc, cancel)) {
-				close(src_fd);
-				FAIL(ERR_WRITE_FAULT, "DD write failed: %s",
-				     rfx_last_error_message());
-			}
-
-			if (o->verify_after_write) {
-				progress_set_op(&pc, RFX_OP_VERIFY, 0.80, 0.15);
-				if (!rfx_disk_verify_image(src_fd, j->Image.image_size, dev_fd,
-				                           j->Drive.SectorSize,
-				                           progress_trampoline, &pc, cancel)) {
+			if (compressed) {
+				/* No source fd for a container: the decoder is the
+				 * source, and it streams straight into the target. */
+				if (src_fd >= 0) { close(src_fd); src_fd = -1; }
+				if (!rfx_disk_write_compressed(j->ImagePath,
+				                               j->Image.compression_type,
+				                               j->Image.projected_size, dev_fd,
+				                               j->Drive.DiskSize, j->Drive.SectorSize,
+				                               progress_trampoline, &pc, cancel)) {
+					g_autofree char *why = g_strdup(rfx_last_error_message());
+					FAIL(ERR_WRITE_FAULT, "DD write failed: %s", why);
+				}
+				if (o->verify_after_write) {
+					progress_set_op(&pc, RFX_OP_VERIFY, 0.80, 0.15);
+					if (!rfx_disk_verify_compressed(j->ImagePath,
+					                                j->Image.compression_type,
+					                                j->Image.projected_size, dev_fd,
+					                                j->Drive.SectorSize,
+					                                progress_trampoline, &pc, cancel)) {
+						g_autofree char *why = g_strdup(rfx_last_error_message());
+						FAIL(ERR_VERIFY_MISMATCH, "%s", why);
+					}
+				}
+			} else {
+				if (!rfx_disk_write_image(src_fd, j->Image.image_size, dev_fd,
+				                          j->Drive.DiskSize, j->Drive.SectorSize,
+				                          RFX_BLED_NONE,
+				                          progress_trampoline, &pc, cancel)) {
 					close(src_fd);
-					FAIL(ERR_VERIFY_MISMATCH, "%s", rfx_last_error_message());
+					FAIL(ERR_WRITE_FAULT, "DD write failed: %s",
+					     rfx_last_error_message());
+				}
+
+				if (o->verify_after_write) {
+					progress_set_op(&pc, RFX_OP_VERIFY, 0.80, 0.15);
+					if (!rfx_disk_verify_image(src_fd, j->Image.image_size, dev_fd,
+					                           j->Drive.SectorSize,
+					                           progress_trampoline, &pc, cancel)) {
+						close(src_fd);
+						FAIL(ERR_VERIFY_MISMATCH, "%s", rfx_last_error_message());
+					}
 				}
 			}
 		}
-		close(src_fd);
+		if (src_fd >= 0) close(src_fd);
 		result = RFX_RESULT_SUCCESS;
 		goto out;
 	}

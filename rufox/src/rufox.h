@@ -154,6 +154,7 @@ typedef enum {
 	RFX_BLED_GZIP,
 	RFX_BLED_ZSTD,
 	RFX_BLED_VHD,
+	RFX_BLED_ZIP,
 	RFX_BLED_MAX
 } RfxCompression;
 
@@ -528,6 +529,17 @@ bool rfx_disk_write_image(int src_fd, uint64_t src_size, int dst_fd,
 bool rfx_disk_verify_image(int src_fd, uint64_t src_size, int dst_fd,
                            uint32_t sector_size, RfxProgressCb cb, gpointer ud,
                            RfxCancel *cancel);
+/* Streaming DD write of a compressed image (gzip/bzip2/xz/lzma/zstd/zip).
+ * `uncompressed_size` may be 0 when the container does not record it; the
+ * capacity check then happens as bytes arrive. */
+bool rfx_disk_write_compressed(const char *path, int compression,
+                               uint64_t uncompressed_size, int dst_fd,
+                               uint64_t dst_size, uint32_t sector_size,
+                               RfxProgressCb cb, gpointer ud, RfxCancel *cancel);
+bool rfx_disk_verify_compressed(const char *path, int compression,
+                                uint64_t expected_size, int dst_fd,
+                                uint32_t sector_size, RfxProgressCb cb,
+                                gpointer ud, RfxCancel *cancel);
 /* Post-partitioning MBR fixups (Rufus: WriteMBR) */
 bool rfx_disk_fixup_mbr(int fd, int fs_type, bool bootable, bool masquerade,
                         uint32_t sector_size);
@@ -614,6 +626,21 @@ bool rfx_iso_extract_file(const char *iso, const char *iso_file,
 bool rfx_iso_read_file_to_buffer(const char *iso, const char *iso_file,
                                  uint8_t **buf, uint32_t *size);
 const char* rfx_compression_name(int type);
+
+/* ----------------------------------------------------------------------- */
+/* compress.c — streaming decompression for compressed images (bled/)      */
+/* ----------------------------------------------------------------------- */
+/* Writes the next decompressed chunk at `offset` in the image and returns
+ * false with rfx_set_error() set when the target refuses it. */
+typedef bool (*RfxStreamSink)(const uint8_t *data, size_t len, uint64_t offset,
+                             gpointer ud);
+bool rfx_decompress_stream(const char *path, int compression,
+                           RfxStreamSink sink, gpointer sink_ud,
+                           RfxCancel *cancel);
+uint64_t rfx_decompress_size(const char *path, int compression);
+const char* rfx_compression_tool_name(int compression);
+bool rfx_decompress_tool_available(int compression);
+bool rfx_zip_is_single_member(const char *path);
 
 /* ----------------------------------------------------------------------- */
 /* bootloaders.c                                                           */

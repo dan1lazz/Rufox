@@ -1,7 +1,7 @@
 project(
   'rufox',
   'c',
-  version: '0.2.0',
+  version: '0.3.0',
   license: 'GPL-3.0-or-later',
   meson_version: '>= 0.59',
   default_options: [
@@ -92,6 +92,7 @@ core_src = files(
   'src/format.c',
   'src/iso_scan.c',
   'src/iso_extract.c',
+  'src/compress.c',
   'src/bootloaders.c',
   'src/hash.c',
   'src/badblocks.c',
@@ -159,10 +160,14 @@ if have_gtk and have_adw
                install_dir: get_option('datadir') / 'applications')
   install_data('data/rufox.gschema.xml',
                install_dir: get_option('datadir') / 'glib-2.0' / 'schemas')
-  install_data('data/io.github.rufox.svg',
-               install_dir: get_option('datadir') / 'icons' / 'hicolor' / 'scalable' / 'apps')
+  install_data('data/io.github.rufox-128.png',
+               install_dir: get_option('datadir') / 'icons' / 'hicolor' / '128x128' / 'apps',
+               rename: 'io.github.rufox.png')
+  install_data('data/io.github.rufox-256.png',
+               install_dir: get_option('datadir') / 'icons' / 'hicolor' / '256x256' / 'apps',
+               rename: 'io.github.rufox.png')
   install_data('data/io.github.rufox.png',
-               install_dir: get_option('datadir') / 'icons' / 'hicolor' / '256x256' / 'apps')
+               install_dir: get_option('datadir') / 'icons' / 'hicolor' / '512x512' / 'apps')
   install_data('data/io.github.rufox.metainfo.xml',
                install_dir: get_option('datadir') / 'metainfo')
 endif

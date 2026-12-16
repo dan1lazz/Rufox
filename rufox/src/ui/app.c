@@ -68,7 +68,7 @@ static void on_preferences(GSimpleAction *action, GVariant *param, gpointer ud)
 	adw_action_row_set_subtitle(ADW_ACTION_ROW(row), _("Choose the interface language"));
 	adw_action_row_add_suffix(ADW_ACTION_ROW(row), dropdown);
 	adw_action_row_set_activatable_widget(ADW_ACTION_ROW(row), dropdown);
-	adw_preferences_group_add(ADW_PREFERENCES_GROUP(group), ADW_PREFERENCES_ROW(row));
+	adw_preferences_group_add(ADW_PREFERENCES_GROUP(group), GTK_WIDGET(row));
 
 	GtkWidget *restart = gtk_label_new(_("Restart Rufox to apply the new language."));
 	gtk_label_set_wrap(GTK_LABEL(restart), TRUE);

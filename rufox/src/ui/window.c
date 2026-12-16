@@ -400,7 +400,7 @@ static void repopulate_cluster(RufoxWindow *self)
 	int values[24], k = 0;
 	for (uint32_t c = 512; c <= 32u * 1024 * 1024 && k < 24; c <<= 1) {
 		if (!rfx_format_cluster_allowed(fs, c, part_size)) continue;
-		char lbl[32];
+		char lbl[128];
 		if (c < 1024) g_snprintf(lbl, sizeof(lbl), _("%u bytes"), c);
 		else if (c < 1024 * 1024) g_snprintf(lbl, sizeof(lbl), _("%u kilobytes"), c / 1024);
 		else g_snprintf(lbl, sizeof(lbl), _("%u megabytes"), c / (1024 * 1024));
@@ -691,7 +691,10 @@ static void on_scan_done(GObject *src, GAsyncResult *res, gpointer ud)
 
 	char sz[32], pz[32];
 	rfx_human_size(rep.image_size, sz, sizeof(sz));
-	rfx_human_size(rep.projected_size, pz, sizeof(pz));
+	if (rep.projected_size > 0)
+		rfx_human_size(rep.projected_size, pz, sizeof(pz));
+	else
+		g_strlcpy(pz, _("unknown"), sizeof(pz));
 	set_status(self, _("%s — %s, projected %s%s%s"),
 	           rep.label[0] ? rep.label : _("(no volume id)"), sz, pz,
 	           rep.has_efi ? ", UEFI" : "", rep.has_bootmgr ? ", BIOS" : "");
@@ -742,7 +745,8 @@ static void on_select_clicked(RufoxWindow *self)
 	GtkFileFilter *f = gtk_file_filter_new();
 	gtk_file_filter_set_name(f, _("Bootable images"));
 	const char *patterns[] = { "*.iso", "*.img", "*.vhd", "*.vhdx", "*.wim",
-	                           "*.zip", "*.xz", "*.gz", "*.bz2", NULL };
+	                           "*.zip", "*.xz", "*.gz", "*.bz2", "*.zst", "*.lzma",
+	                           NULL };
 	for (int i = 0; patterns[i] != NULL; i++)
 		gtk_file_filter_add_pattern(f, patterns[i]);
 	gtk_file_chooser_add_filter(GTK_FILE_CHOOSER(native), f);

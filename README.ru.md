@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="rufox/data/io.github.rufox.svg" width="128" height="128" alt="Логотип Rufox">
+<img src="rufox/data/io.github.rufox.png" width="128" height="128" alt="Логотип Rufox">
 
 # Rufox
 
@@ -26,16 +26,16 @@
 
 | Архитектура | AppImage | Контрольная сумма |
 | --- | --- | --- |
-| Intel / AMD 64-bit | [Rufox 0.2.0 для x86_64](https://github.com/dan1lazz/Rufox/releases/download/v0.2.0/Rufox-0.2.0-x86_64.AppImage) | [SHA-256](https://github.com/dan1lazz/Rufox/releases/download/v0.2.0/Rufox-0.2.0-x86_64.AppImage.sha256) |
-| ARM 64-bit | [Rufox 0.2.0 для aarch64](https://github.com/dan1lazz/Rufox/releases/download/v0.2.0/Rufox-0.2.0-aarch64.AppImage) | [SHA-256](https://github.com/dan1lazz/Rufox/releases/download/v0.2.0/Rufox-0.2.0-aarch64.AppImage.sha256) |
+| Intel / AMD 64-bit | [Rufox 0.3.0 для x86_64](https://github.com/dan1lazz/Rufox/releases/download/v0.3.0/Rufox-0.3.0-x86_64.AppImage) | [SHA-256](https://github.com/dan1lazz/Rufox/releases/download/v0.3.0/Rufox-0.3.0-x86_64.AppImage.sha256) |
+| ARM 64-bit | [Rufox 0.3.0 для aarch64](https://github.com/dan1lazz/Rufox/releases/download/v0.3.0/Rufox-0.3.0-aarch64.AppImage) | [SHA-256](https://github.com/dan1lazz/Rufox/releases/download/v0.3.0/Rufox-0.3.0-aarch64.AppImage.sha256) |
 
 AppImage содержит графический интерфейс, CLI, помощник для привилегированных операций и необходимые библиотеки. Для форматирования и работы с загрузчиками по-прежнему используются стандартные системные инструменты: `mkfs.*`, `mtools`, `syslinux` и при необходимости `pkexec`.
 
 ## Быстрый старт
 
 ```bash
-chmod +x Rufox-0.2.0-*.AppImage
-./Rufox-0.2.0-*.AppImage
+chmod +x Rufox-0.3.0-*.AppImage
+./Rufox-0.3.0-*.AppImage
 ```
 
 1. Вставьте USB-накопитель и выберите его в поле **«Устройство»**.
@@ -49,7 +49,7 @@ chmod +x Rufox-0.2.0-*.AppImage
 Обычно AppImage требует FUSE 2 (`libfuse2` в Debian/Ubuntu). Если FUSE недоступен, запустите приложение без установки дополнительных компонентов:
 
 ```bash
-./Rufox-0.2.0-*.AppImage --appimage-extract-and-run
+./Rufox-0.3.0-*.AppImage --appimage-extract-and-run
 ```
 
 Для безопасного предварительного просмотра запустите GUI с параметром `--dry-run`. В этом режиме проверяются образ и целевое устройство, но устройство не открывается для записи.
@@ -57,6 +57,7 @@ chmod +x Rufox-0.2.0-*.AppImage
 ## Возможности
 
 - **Два режима записи:** распаковка ISO и побитовое копирование DD с последующей проверкой.
+- **Сжатые образы:** gzip, bzip2, xz/LZMA, zstd и zip с одним файлом распаковываются на лету системным декодером прямо в устройство; размер контейнера сверяется с накопителем до записи, а проверка повторно запускает декодер.
 - **Схемы разделов:** GPT, MBR и superfloppy, включая выравнивание для дисков 4Kn и удаление остатков основной и резервной GPT.
 - **Загрузка:** UEFI и BIOS/CSM, поддержка SYSLINUX MBR и изменение конфигурации загрузчиков ISO.
 - **Файловые системы:** FAT16, FAT32, exFAT, NTFS, ext2/3/4 и UDF через соответствующие инструменты Linux.
@@ -68,7 +69,7 @@ chmod +x Rufox-0.2.0-*.AppImage
 ### Текущие ограничения
 
 - **Windows To Go не реализован.** Rufox явно отклоняет этот режим; обычный установочный носитель Windows по-прежнему доступен.
-- Сжатые образы перед записью необходимо распаковать.
+- Для записи сжатого образа нужен соответствующий декодер в системе: `gzip`, `bzip2`, `xz` или `zstd`; для `.zip` — `unzip`. Наличие инструмента проверяется до начала записи, а не в процессе.
 - Некоторым дополнительным функциям Rufus требуются отдельные системные пакеты или ресурсы загрузчика.
 - AppImage не может установить системную политику PolicyKit. Для привилегированной записи из GUI в сеансе рабочего стола должен работать `pkexec` и authentication agent.
 - Релиз проверен в Debian 13 с файловыми образами и автоматическими smoke-тестами; совместимость с физическими USB-накопителями требует более широкого тестирования оборудования.
@@ -78,10 +79,10 @@ chmod +x Rufox-0.2.0-*.AppImage
 Тот же AppImage предоставляет CLI `rufox` через параметр `--cli`:
 
 ```bash
-./Rufox-0.2.0-*.AppImage --cli list
-./Rufox-0.2.0-*.AppImage --cli info -i /путь/к/образу.iso
-./Rufox-0.2.0-*.AppImage --cli hash -i /путь/к/образу.iso -H sha256
-./Rufox-0.2.0-*.AppImage --cli write -i /путь/к/образу.iso -d /dev/sdX --dry-run
+./Rufox-0.3.0-*.AppImage --cli list
+./Rufox-0.3.0-*.AppImage --cli info -i /путь/к/образу.iso
+./Rufox-0.3.0-*.AppImage --cli hash -i /путь/к/образу.iso -H sha256
+./Rufox-0.3.0-*.AppImage --cli write -i /путь/к/образу.iso -d /dev/sdX --dry-run
 ```
 
 Доступные команды: `list`, `info`, `plan`, `write`, `zero`, `hash` и `badblocks`. Полный список параметров выводится командой `--cli --help`. GUI принимает параметры `--iso PATH`, `--device DEVICE`, `--filesystem NAME` и `--dry-run` для предварительного выбора.
@@ -119,7 +120,7 @@ bash rufox/packaging/appimage/build-appimage.sh
 
 ## Статус проекта и участие в разработке
 
-Rufox 0.2.0 включает графический и командный интерфейсы, пакеты AppImage для двух архитектур и русскую локализацию. Код основан на **Rufus 4.15** и не является оболочкой над `dd`: анализ образов, планирование разделов, работа с MBR и изменение конфигурации реализованы на C. Сообщения об ошибках и результаты тестирования оборудования приветствуются в [Issues](https://github.com/dan1lazz/Rufox/issues).
+Rufox 0.3.0 включает графический и командный интерфейсы, пакеты AppImage для двух архитектур и русскую локализацию. Код основан на **Rufus 4.15** и не является оболочкой над `dd`: анализ образов, планирование разделов, работа с MBR и изменение конфигурации реализованы на C. Сообщения об ошибках и результаты тестирования оборудования приветствуются в [Issues](https://github.com/dan1lazz/Rufox/issues).
 
 ## Лицензия и благодарности
 

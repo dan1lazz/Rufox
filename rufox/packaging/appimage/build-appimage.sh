@@ -92,19 +92,41 @@ chmod +x "$OUTPUT"
 
 # Exercise the actual packaged runtime, not just the build-tree binaries.
 "$OUTPUT" --appimage-extract-and-run --cli list
-"$OUTPUT" --appimage-extract-and-run --cli hash -i "$ROOT_DIR/data/io.github.rufox.svg" -H sha256
-LANGUAGE=ru LANG=C.UTF-8 "$OUTPUT" --appimage-extract-and-run --help >"$WORK_DIR/help-ru.log"
-grep -F 'Предварительно выбрать целевое устройство' "$WORK_DIR/help-ru.log"
+"$OUTPUT" --appimage-extract-and-run --cli hash -i "$ROOT_DIR/data/io.github.rufox.png" -H sha256
+
+# glibc >= 2.39 ignores LANGUAGE when the locale is C/C.UTF-8, so the Russian
+# check needs a real ru_RU.UTF-8 locale. Ubuntu CI images provide it; a minimal
+# container may not, in which case only the English smoke test is meaningful.
+RU_LANG=""
+if command -v locale >/dev/null && locale -a 2>/dev/null | grep -qi '^ru_RU\.utf-\?8$'; then
+  RU_LANG="ru_RU.UTF-8"
+fi
+if [[ -n "$RU_LANG" ]]; then
+  LANGUAGE=ru LANG="$RU_LANG" "$OUTPUT" --appimage-extract-and-run --help >"$WORK_DIR/help-ru.log"
+  grep -F 'Предварительно выбрать целевое устройство' "$WORK_DIR/help-ru.log"
+else
+  printf 'Skipping the Russian help smoke test: ru_RU.UTF-8 locale is not installed\n'
+fi
 if command -v xvfb-run >/dev/null; then
   GUI_LOG="$WORK_DIR/gui-smoke.log"
   set +e
-  LANGUAGE=ru LANG=C.UTF-8 xvfb-run -a timeout 5s "$OUTPUT" --appimage-extract-and-run --dry-run >"$GUI_LOG" 2>&1
+  # No accessibility bus under Xvfb: GTK warns about it and the warning text
+  # contains "Error", which would trip the log check below. GTK's documented
+  # headless setting for that is GTK_A11Y=none.
+  export GTK_A11Y=none
+  if [[ -n "$RU_LANG" ]]; then
+    LANGUAGE=ru LANG="$RU_LANG" xvfb-run -a timeout 5s "$OUTPUT" --appimage-extract-and-run --dry-run >"$GUI_LOG" 2>&1
+  else
+    xvfb-run -a timeout 5s "$OUTPUT" --appimage-extract-and-run --dry-run >"$GUI_LOG" 2>&1
+  fi
   GUI_RC=$?
   set -e
   cat "$GUI_LOG"
-  if [[ $GUI_RC -ne 124 ]] || ! grep -F 'Запущен пробный режим' "$GUI_LOG" || \
+  GUI_EXPECTED='Started in dry-run mode'
+  if [[ -n "$RU_LANG" ]]; then GUI_EXPECTED='Запущен пробный режим'; fi
+  if [[ $GUI_RC -ne 124 ]] || ! grep -F "$GUI_EXPECTED" "$GUI_LOG" || \
       grep -Eiq 'critical|error|failed to load|undefined symbol|not found' "$GUI_LOG"; then
-    printf 'Packaged Russian GUI smoke test failed (exit %s)\n' "$GUI_RC" >&2
+    printf 'Packaged GUI smoke test failed (exit %s)\n' "$GUI_RC" >&2
     exit 1
   fi
 fi

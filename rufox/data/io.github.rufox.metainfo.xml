@@ -29,6 +29,12 @@
   </screenshots>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.3.0" date="2026-12-16">
+      <description>
+        <p>Adds streaming decompression for gzip, bzip2, xz, zstd and zip images, a new application icon and a fix that lets the GTK interface build with current libadwaita and GCC.</p>
+        <p xml:lang="ru">Добавлены потоковая распаковка образов gzip, bzip2, xz, zstd и zip, новая иконка приложения и исправление сборки интерфейса GTK с актуальными libadwaita и GCC.</p>
+      </description>
+    </release>
     <release version="0.2.0" date="2026-11-18">
       <description>
         <p>Adds a Russian interface translation, an in-app language selector and bilingual project documentation.</p>

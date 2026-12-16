@@ -96,6 +96,7 @@ static int detect_compression(const char *path)
 	else if (g_str_has_suffix(lower, ".xz"))  type = RFX_BLED_XZ;
 	else if (g_str_has_suffix(lower, ".lzma"))type = RFX_BLED_LZMA;
 	else if (g_str_has_suffix(lower, ".zst")) type = RFX_BLED_ZSTD;
+	else if (g_str_has_suffix(lower, ".zip")) type = RFX_BLED_ZIP;
 	else if (g_str_has_suffix(lower, ".vhd") || g_str_has_suffix(lower, ".vhdx"))
 		type = RFX_BLED_VHD;
 
@@ -111,6 +112,7 @@ static int detect_compression(const char *path)
 			else if (memcmp(magic, "\xFD" "7zXZ", 6) == 0)    type = RFX_BLED_XZ;
 			else if (memcmp(magic, "\x5D" "\x00" "\x00", 3) == 0) type = RFX_BLED_LZMA;
 			else if (memcmp(magic, "\x28\xB5\x2F\xFD", 4) == 0) type = RFX_BLED_ZSTD;
+			else if (memcmp(magic, "PK\x03\x04", 4) == 0)       type = RFX_BLED_ZIP;
 			else if (memcmp(magic, "conectix", 8) == 0)       type = RFX_BLED_VHD;
 		}
 	}
@@ -128,6 +130,7 @@ const char* rfx_compression_name(int type)
 	case RFX_BLED_LZMA + 100: return "LZMA";
 	case RFX_BLED_ZSTD:  return "zstd";
 	case RFX_BLED_VHD:   return "VHD";
+	case RFX_BLED_ZIP:   return "zip";
 	default:             return "unknown";
 	}
 }
@@ -502,11 +505,16 @@ bool rfx_iso_scan(const char *path, RfxImgReport *rep, RfxCancel *cancel)
 	rep->compression_type = detect_compression(path);
 	if (rep->compression_type != RFX_BLED_NONE) {
 		uprintf("Detected a %s-compressed image", rfx_compression_name(rep->compression_type));
-		/* Rufus decompresses on the fly through bled. We decompress to a
-		 * temporary file first: same result, no partial-write risk. */
+		/* Rufus decompresses on the fly through bled. We stream the decoder
+		 * straight into the target, so the image must be DD-written: the
+		 * ISO extraction path needs random access. */
 		rep->disable_iso = true;
 		rep->is_bootable_img = true;
-		rep->projected_size = rep->image_size;
+		/* The projected size is the decompressed one when the container
+		 * records it (gzip/xz/zstd/zip); bzip2 does not, so it stays 0 and
+		 * the write path checks the device capacity as bytes arrive. */
+		uint64_t uncompressed = rfx_decompress_size(path, rep->compression_type);
+		rep->projected_size = uncompressed > 0 ? uncompressed : 0;
 		return true;
 	}
 

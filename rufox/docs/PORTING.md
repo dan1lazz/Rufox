@@ -117,8 +117,10 @@ GRUB2, `/casper`, `/proxmox`, маркеры Manjaro, `bootmgr[.efi]`, `grldr`,
 
 DD-детект: PVD ISO9660 на 32768 / AVDP UDF на 256·2048; isohybrid — валидный
 MBR с boot-флагом и LBA 0/1/64. Сжатие (bled): суффикс + магические байты
-(gzip/bz2/xz/lzma/zstd/conectix-VHD); сжатый образ помечается
-`disable_iso → DD` и честно говорит пользователю про декомпрессию.
+(gzip/bz2/xz/lzma/zstd/zip/conectix-VHD); сжатый образ помечается
+`disable_iso → DD`. Начиная с 0.3.0 распаковка потоковая (`compress.c`):
+декодер пишет прямо в устройство, а `projected_size` берётся из заголовка
+контейнера (gzip/xz/zstd/zip); для bzip2 размер неизвестен до записи.
 
 ## 5. Распаковка и патчи конфигов (`iso_extract.c`)
 

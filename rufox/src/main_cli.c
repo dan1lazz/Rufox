@@ -154,7 +154,9 @@ static void print_report(const RfxImgReport *r)
 	printf("  Size              : %s (%" G_GUINT64_FORMAT " bytes)\n",
 	       rfx_human_size(r->image_size, sz, sizeof(sz)), r->image_size);
 	printf("  Projected size    : %s\n",
-	       rfx_human_size(r->projected_size, sz, sizeof(sz)));
+	       r->projected_size > 0
+	       ? rfx_human_size(r->projected_size, sz, sizeof(sz))
+	       : "unknown (measured while writing)");
 	printf("  Type              : %s%s\n",
 	       r->is_iso ? "ISO9660" : (r->is_vhd ? "VHD" : "raw image"),
 	       r->is_bootable_img ? " + hybrid MBR (isohybrid)" : "");

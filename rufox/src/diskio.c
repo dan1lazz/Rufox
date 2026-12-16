@@ -501,3 +501,220 @@ bool rfx_disk_verify_image(int src_fd, uint64_t src_size, int dst_fd,
 	uprintf("\nVerification successful");
 	return true;
 }
+
+/* ----------------------------------------------------------------------- */
+/* DD write of a compressed image (streamed, no temporary copy)            */
+/* ----------------------------------------------------------------------- */
+/*
+ * Same contract as rfx_disk_write_image(), but the bytes arrive from a
+ * decoder pipe instead of pread() on the source file. Two differences matter:
+ *
+ * - The expected size may be 0 (bzip2 does not record it). The capacity
+ *   check then happens on every chunk: a write that would run past the end
+ *   of the device fails immediately instead of silently truncating.
+ * - Verification cannot re-read the source, so it re-runs the decoder and
+ *   compares the stream against what is now on the device. That costs a
+ *   second decompression but needs no scratch space on the system volume.
+ */
+typedef struct {
+	int      dst_fd;
+	uint64_t dst_size;
+	uint64_t expected;		/* 0 = unknown */
+	uint64_t written;
+	uint64_t ceiling;		/* expected, or dst_size when unknown */
+	GTimer  *timer;
+	RfxProgressCb cb;
+	gpointer cb_ud;
+	RfxCancel *cancel;
+} StreamPush;
+
+static bool stream_push(const uint8_t *data, size_t len, uint64_t offset,
+                        gpointer ud)
+{
+	StreamPush *s = ud;
+	if (s->expected != 0 && offset != s->written) {
+		return rfx_fail(ERR_INTERNAL,
+		                "Decompressor produced a gap at %" G_GUINT64_FORMAT
+		                " (expected %" G_GUINT64_FORMAT ")", offset, s->written);
+	}
+	if (s->written + len > s->ceiling) {
+		char want[32], have[32];
+		rfx_human_size(s->written + len, want, sizeof(want));
+		rfx_human_size(s->ceiling, have, sizeof(have));
+		return rfx_fail(ERR_IMAGE_TOO_LARGE,
+		                "The decompressed image needs %s but the device only holds %s",
+		                want, have);
+	}
+	if (!write_with_retry(s->dst_fd, data, len, s->written, s->cancel))
+		return false;
+	s->written += len;
+
+	if (s->cb != NULL) {
+		RfxProgress p = { 0 };
+		double el = g_timer_elapsed(s->timer, NULL);
+		p.op = RFX_OP_FILE_COPY;
+		p.bytes_done = s->written;
+		p.bytes_total = s->expected != 0 ? s->expected : s->ceiling;
+		/* With an unknown total the bar cannot be proportional, so it
+		 * tracks the fill level of the device instead. */
+		p.progress = (float)((double)s->written / (double)p.bytes_total);
+		p.speed_bps = el > 0 ? (double)s->written / el : 0;
+		p.eta_seconds = (p.speed_bps > 0 && p.bytes_total > s->written)
+		                ? (double)(p.bytes_total - s->written) / p.speed_bps : -1;
+		g_snprintf(p.message, sizeof(p.message), "Writing image (decompressing)");
+		s->cb(&p, s->cb_ud);
+	}
+	uprint_progress(s->written, s->expected != 0 ? s->expected : s->ceiling);
+	return true;
+}
+
+bool rfx_disk_write_compressed(const char *path, int compression,
+                               uint64_t uncompressed_size, int dst_fd,
+                               uint64_t dst_size, uint32_t sector_size,
+                               RfxProgressCb cb, gpointer ud, RfxCancel *cancel)
+{
+	g_return_val_if_fail(path != NULL, false);
+	if (sector_size < 512) sector_size = 512;
+
+	if (uncompressed_size > dst_size) {
+		char want[32], have[32];
+		rfx_human_size(uncompressed_size, want, sizeof(want));
+		rfx_human_size(dst_size, have, sizeof(have));
+		return rfx_fail(ERR_IMAGE_TOO_LARGE,
+		                "The image needs %s but the device only holds %s",
+		                want, have);
+	}
+	if (!rfx_decompress_tool_available(compression))
+		return rfx_fail(ERR_MISSING_TOOL,
+		                "Install '%s' to write %s-compressed images",
+		                rfx_compression_tool_name(compression),
+		                rfx_compression_name(compression));
+
+	StreamPush s = {
+		.dst_fd = dst_fd, .dst_size = dst_size,
+		.expected = uncompressed_size,
+		.ceiling = uncompressed_size != 0 ? uncompressed_size : dst_size,
+		.timer = g_timer_new(), .cb = cb, .cb_ud = ud, .cancel = cancel,
+	};
+
+	uprintf("Writing %s-compressed image in DD mode:",
+	        rfx_compression_name(compression));
+	bool ok = rfx_decompress_stream(path, compression, stream_push, &s, cancel);
+	if (ok && !rfx_sync_block(dst_fd)) {
+		ok = rfx_fail(ERR_WRITE_FAULT,
+		              "Could not flush the written image to the drive: %s",
+		              strerror(errno));
+	}
+	double el = g_timer_elapsed(s.timer, NULL);
+	g_timer_destroy(s.timer);
+
+	if (ok) {
+		char sz[32], rt[32];
+		uprintf("\nWrote %s in %.1f s (%s)",
+		        rfx_human_size(s.written, sz, sizeof(sz)), el,
+		        rfx_human_rate(el > 0 ? (double)s.written / el : 0, rt, sizeof(rt)));
+		if (uncompressed_size != 0 && s.written != uncompressed_size)
+			uprintfw("The header promised %" G_GUINT64_FORMAT
+			         " bytes but the stream ended after %" G_GUINT64_FORMAT,
+			         uncompressed_size, s.written);
+	}
+	return ok;
+}
+
+/* ----------------------------------------------------------------------- */
+/* Verification of a streamed write                                        */
+/* ----------------------------------------------------------------------- */
+/* Re-runs the decoder and compares its output with the device, exactly like
+ * rfx_disk_verify_image() compares the source file. */
+typedef struct {
+	int      dst_fd;
+	uint64_t done;
+	uint64_t expected;
+	uint64_t ceiling;
+	GTimer  *timer;
+	RfxProgressCb cb;
+	gpointer cb_ud;
+	RfxCancel *cancel;
+} StreamVerify;
+
+static bool stream_verify(const uint8_t *data, size_t len, uint64_t offset,
+                          gpointer ud)
+{
+	StreamVerify *v = ud;
+	if (offset != v->done)
+		return rfx_fail(ERR_INTERNAL,
+		                "Verification stream discontinuity at %" G_GUINT64_FORMAT,
+		                offset);
+	if (v->done + len > v->ceiling)
+		return rfx_fail(ERR_VERIFY_MISMATCH,
+		                "The decompressed image is larger than the device");
+	g_autofree uint8_t *rbuf = g_malloc(len);
+	ssize_t rb = pread(v->dst_fd, rbuf, len, (off_t)v->done);
+	if (rb <= 0 || (size_t)rb != len)
+		return rfx_fail(ERR_READ_FAULT,
+		                "Verification read failed at offset %" G_GUINT64_FORMAT,
+		                v->done);
+	if (memcmp(data, rbuf, len) != 0) {
+		for (size_t i = 0; i < len; i++)
+			if (data[i] != rbuf[i])
+				return rfx_fail(ERR_VERIFY_MISMATCH,
+				                "Data mismatch at offset %" G_GUINT64_FORMAT
+				                " (expected 0x%02X, got 0x%02X)",
+				                v->done + i, data[i], rbuf[i]);
+	}
+	v->done += len;
+
+	if (v->cb != NULL) {
+		RfxProgress p = { 0 };
+		double el = g_timer_elapsed(v->timer, NULL);
+		p.op = RFX_OP_VERIFY;
+		p.bytes_done = v->done;
+		p.bytes_total = v->expected != 0 ? v->expected : v->ceiling;
+		p.progress = (float)((double)v->done / (double)p.bytes_total);
+		p.speed_bps = el > 0 ? (double)v->done / el : 0;
+		p.eta_seconds = (p.speed_bps > 0 && p.bytes_total > v->done)
+		                ? (double)(p.bytes_total - v->done) / p.speed_bps : -1;
+		g_snprintf(p.message, sizeof(p.message), "Verifying");
+		v->cb(&p, v->cb_ud);
+	}
+	return true;
+}
+
+bool rfx_disk_verify_compressed(const char *path, int compression,
+                                uint64_t expected_size, int dst_fd,
+                                uint32_t sector_size, RfxProgressCb cb,
+                                gpointer ud, RfxCancel *cancel)
+{
+	(void)sector_size;
+	g_return_val_if_fail(path != NULL, false);
+
+#ifdef BLKFLSBUF
+	if (ioctl(dst_fd, BLKFLSBUF, 0) != 0 && errno != EINVAL && errno != ENOTTY)
+		return rfx_fail(ERR_READ_FAULT,
+		                "Could not flush the device buffer cache before verification: %s",
+		                strerror(errno));
+#endif
+	uprintf("Verifying:");
+
+	StreamVerify v = {
+		.dst_fd = dst_fd,
+		.expected = expected_size,
+		/* Without a recorded size, stop at the first sector past the last
+		 * written byte rather than at the end of the device. */
+		.ceiling = expected_size != 0 ? expected_size
+		           : (uint64_t)-1,
+		.timer = g_timer_new(), .cb = cb, .cb_ud = ud, .cancel = cancel,
+	};
+	bool ok = rfx_decompress_stream(path, compression, stream_verify, &v, cancel);
+	if (ok && expected_size != 0 && v.done != expected_size)
+		ok = rfx_fail(ERR_VERIFY_MISMATCH,
+		              "The decompressed stream ended after %" G_GUINT64_FORMAT
+		              " of %" G_GUINT64_FORMAT " bytes", v.done, expected_size);
+	if (ok)
+		uprintf("\nVerification successful");
+	double el = g_timer_elapsed(v.timer, NULL);
+	g_timer_destroy(v.timer);
+	if (!ok)
+		uprintf("\nVerification failed after %.1f s", el);
+	return ok;
+}
